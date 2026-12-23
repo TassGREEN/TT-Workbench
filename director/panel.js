@@ -93,10 +93,29 @@ const html = `
 <main class="yd-page" data-page="fix" data-d="correction" hidden></main>
 <main class="yd-page" data-page="setup" hidden>
   <div class="yd-row yd-wrap">
-    <strong class="yd-grow">跟随砚台助手</strong>
+    <strong class="yd-grow">导演模型设置</strong>
+    <button data-d="refreshModels" type="button" data-work>刷新目标</button>
     <button data-d="manage" data-work>管理 API 连接</button>
   </div>
   <small data-d="connectionInfo" data-tt-sensitive="true" role="status"></small>
+  <div class="yd-model-grid" data-d="modelGrid" data-tt-sensitive="true" hidden>
+    <div class="yd-model-card yd-stack">
+      <div class="yd-row yd-wrap">
+        <strong class="yd-grow">商量剧情与编排</strong>
+        <button type="button" data-d="syncPlanModel" data-work hidden>同步</button>
+      </div>
+      <select data-d="planModel" aria-label="商量剧情与编排模型"></select>
+      <small data-d="planModelInfo" role="status"></small>
+    </div>
+    <div class="yd-model-card yd-stack">
+      <div class="yd-row yd-wrap">
+        <strong class="yd-grow">临场代写</strong>
+        <button type="button" data-d="syncWriteModel" data-work hidden>同步</button>
+      </div>
+      <select data-d="writeModel" aria-label="临场代写模型"></select>
+      <small data-d="writeModelInfo" role="status"></small>
+    </div>
+  </div>
   <small>私聊、计划和预设仍由导演独立管理，不写入助手对话。角色回复使用主聊天连接。</small>
   <details class="yd-outline">
     <summary>导演预设 · <span data-d="ruleName">长线导演</span></summary>
@@ -167,6 +186,7 @@ const html = `
   <label class="yd-check"><input type="checkbox" data-d="defaults">使用接口默认采样参数</label>
   <div class="yd-row yd-wrap">
     <button data-d="test" data-work>测试连接 · 1 次请求</button>
+    <button data-d="testWrite" data-work hidden>测试代写连接 · 1 次请求</button>
     <button data-d="save" class="yd-action" data-work>保存并去讨论</button>
   </div>
   <small>测试只发送一句「请只回复 OK。」，不带聊天内容，可能产生费用。</small>

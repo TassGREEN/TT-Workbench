@@ -1,7 +1,7 @@
 {
   "display_name": "砚台 · TT 工作台",
   "description": "用长线剧情和当前事件编排故事，按楼排查显示问题或校正回复。砚台助手与内置导演共用酒馆模型目标，支持跨会话记忆、原生 API 设置、工作台工具与本机调试桥。",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "author": "砚初",
   "loading_order": 218,
   "requires": [],

@@ -73,7 +73,7 @@ function start(extensions,tt) {
             const ids=allowed(profile);
             const facts=['当前在应用内助手，已授权 '+ids.length+' 个砚台工具。'];
             if(ids.includes(toolId('tt_status'))) {
-                facts.push(directorStatus().source==='builtin'?'故事导演已内置，与助手共用模型目标，角色主聊天独立。':'故事导演使用独立版。');
+                facts.push(directorStatus().source==='builtin'?'故事导演已内置，各功能默认跟随助手模型，也可独立指定酒馆模型目标；角色主聊天独立。':'故事导演使用独立版。');
             }
             if(ids.includes(toolId('tt_plugins'))) {
                 try {
@@ -172,7 +172,7 @@ function start(extensions,tt) {
     diagnostics.record('workbench_ready');
     window.addEventListener('pagehide',()=>{
         window.removeEventListener('storage',onStorage);
-        panel?.dispose();corrections.dispose();sessionMemory.dispose();bridge.stop();diagnostics.dispose();
+        panel?.dispose();corrections.dispose();sessionMemory.dispose();connections.dispose?.();bridge.stop();diagnostics.dispose();
     },{once:true});
 }
 

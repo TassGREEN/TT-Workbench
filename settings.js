@@ -57,6 +57,7 @@ export async function settingsView(services,ui) {
     const count=flag('未配置');
     const tools=profile?await toolPanel(services,ui,profile,count):
         empty('助手工具尚不可配置','先在原生助手保存配置，再刷新本页。');
+    connection.onTargets=()=>tools.memory?.refresh?.();
     const toolsSection=section('tools','工作台工具','tools',count,tools);
     const bridge=div('stack'),status=flag('');
     const bridgeSection=section('bridge','Codex 调试桥','pulse',status,bridge);
@@ -123,7 +124,7 @@ async function toolPanel(services,ui,profile,count) {
                     ids.includes(toolId(SUMMARY_TOOL))?hint('允许查询其他助手会话的标题和摘要。砚台新对话会带上酒馆概况、固定笔记和近期摘要；已授权插件清单时含已启用的插件名和版本。'):null,
                     ids.includes(toolId(READ_TOOL))?hint('允许助手按需读取其他助手会话的可见问答原文，结果将交给助手模型，不再逐次确认。'):null,
                     ids.includes(toolId(CHECK_TOOL))?hint('允许助手按楼检查格式。只返回结构、开关、规则位置和数量等线索，不发正文、模板、变量名值或正则原文；不修改聊天和插件。'):null,
-                    ids.includes(toolId(FIX_TOOL))?hint('允许按楼校正直接改写当前单聊指定角色回复，不再弹窗。必要时将目标正文和参考排版交给共用模型，可能计费；切换聊天前可撤销。'):null,
+                    ids.includes(toolId(FIX_TOOL))?hint('允许按楼校正直接改写当前单聊指定角色回复，不再弹窗。必要时将目标正文和参考排版交给所选校正模型（默认跟随助手），可能计费；切换聊天前可撤销。'):null,
                     review?hint('查看含名称的目录、切换角色和更改设置仍须在本机逐次确认。'):null,
                     hint('不会改变原生助手的脚本执行、界面操作等其他权限。'))});
             if(!yes || !save.isConnected) return;

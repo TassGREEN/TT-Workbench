@@ -1,6 +1,6 @@
 {
   "name": "tt-workbench",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "repository": "github:TassGREEN/TT-Workbench",
   "private": true,
   "type": "module",

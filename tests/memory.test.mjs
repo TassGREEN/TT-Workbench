@@ -360,3 +360,16 @@ test('存储损坏、并发编辑或无法核实写入时不覆盖、不虚报�
     await assert.rejects(f.memory.saveNotes('外部新稿','写入失败'));
     assert.equal(f.raw(),'外部新稿\n');
 });
+
+test('跨会话摘要可独立指定模型：不改原生助手模型，也不受助手切换模型影响',async t=>{
+    const f=fixture(t);
+    await f.setSince(0);
+    await (await f.connections.scopeView('memory')).apply(1);
+    assert.equal(f.profile.model.modelId,'model-A');
+    const run=turns(f);
+    assert.equal(await f.memory.summarize('elsewhere',run),true);
+    assert.equal(f.calls.length,1);
+    assert.equal(f.calls[0].payload.model,'model-B');
+    assert.equal(f.calls[0].payload.secret_id,'reference-B');
+    assert.equal(f.saves.length,0);
+});

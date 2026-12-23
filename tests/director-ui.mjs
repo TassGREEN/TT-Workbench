@@ -622,3 +622,47 @@ test('配额不足、存档损坏或其他窗口修改，不丢原事件和计�
     assert.equal(f.calls.length+f.sent.length,0);
     page.dispose();
 });
+
+test('导演设置可分别独立指定商量编排与临场代写模型，代写默认跟随编排且可单独测试连接',async t=>{
+    const f=fixture(t);
+    f.shared.targets.push({id:'third',name:'目标丙',api:'openai',model:'model-C',secretRef:{key:'openai',id:'reference-C'}});
+    const page=f.dock();
+    await page.show();
+    const {root}=f.layers[0];
+    await tick();
+    const planSelect=field(root,'planModel');
+    const writeSelect=field(root,'writeModel');
+    assert.equal(planSelect.value,'follow');
+    assert.equal(writeSelect.value,'follow');
+    assert.equal(root.dataset.modelMode,'follow');
+    assert.equal(field(root,'testWrite').hidden,true);
+
+    // 商量与编排改为目标乙 → 代写默认跟随编排自动用目标乙
+    planSelect.value='1';
+    planSelect.dispatchEvent(new Event('change'));
+    await tick();await tick();
+    assert.equal(root.dataset.modelMode,'custom');
+    assert.match(field(root,'connectionInfo').textContent,/目标乙.*model-B/);
+    assert.equal(f.shared.saves.length,0);
+    input(root,'note','用目标乙聊剧情');
+    f.answers.push({action:'chat',reply:'收到。'});
+    await trigger(root,'ask');
+    assert.equal(f.payloads[0].model,'model-B');
+
+    // 临场代写单独改为目标丙 → 显示单独测试按钮，预览走目标丙，编排仍走目标乙
+    writeSelect.value='2';
+    writeSelect.dispatchEvent(new Event('change'));
+    await tick();await tick();
+    assert.equal(field(root,'testWrite').hidden,false);
+    assert.match(field(root,'connectionInfo').textContent,/商量\/编排：目标乙.*代写：目标丙/);
+    input(root,'direction','桥边试探');
+    f.answers.push({message:'她轻敲栏杆。'});
+    await trigger(root,'preview');
+    assert.equal(f.payloads[1].model,'model-C');
+    f.answers.push({reply:'OK'},{reply:'OK'});
+    await trigger(root,'test');
+    await trigger(root,'testWrite');
+    assert.deepEqual(f.payloads.slice(2).map(p=>p.model),['model-B','model-C']);
+    assert.doesNotMatch(root.innerHTML,/reference-|fixture\.invalid|model-target-/);
+    page.dispose();
+});

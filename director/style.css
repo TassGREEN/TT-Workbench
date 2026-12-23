@@ -44,6 +44,7 @@
 #tt-workbench > #yd-story-director .yd-head [data-d=close] {display:none;}
 #tt-workbench > #yd-story-director .yd-head::after {content:'共用独立版';flex:none;font-weight:500;line-height:1.5;font-size:12px;color:var(--yd-muted);background:#1d3836;border-radius:12px;padding:3px 10px;}
 #tt-workbench > #yd-story-director[data-tw-bundled] .yd-head::after {content:'跟随助手';}
+#tt-workbench > #yd-story-director[data-tw-bundled][data-model-mode=custom] .yd-head::after {content:'独立模型';color:var(--yd-accent);background:#332f2b;}
 #tt-workbench > #yd-story-director button,#yd-director-live[data-tw-bundled] button {
     appearance:none; background:var(--yd-fill); color:var(--yd-fg); border:1px solid var(--yd-edge);
     border-radius:9px; padding:8px 12px; min-height:36px; margin:0; width:auto;
@@ -79,6 +80,11 @@
 #tt-workbench > #yd-story-director [data-d=removeEvent] {color:#ffcebd;font-size:13px;align-self:flex-start;}
 #tt-workbench > #yd-story-director .yd-model-hint {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-weight:400;font-size:12.5px;}
 #tt-workbench > #yd-story-director [data-d=connectionInfo] {overflow-wrap:anywhere;}
+#tt-workbench > #yd-story-director .yd-model-grid {display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));}
+#tt-workbench > #yd-story-director .yd-model-card {padding:11px;border:1px solid var(--yd-edge);border-radius:10px;background:#1c232e;gap:7px;}
+#tt-workbench > #yd-story-director .yd-model-card strong {font-size:13.5px;color:var(--yd-muted);}
+#tt-workbench > #yd-story-director .yd-model-card small[data-warn=true] {color:#ffcfbd;}
+#tt-workbench > #yd-story-director .yd-model-card select {font-size:14px;padding:7px 10px;min-height:36px;}
 #tt-workbench > #yd-story-director :is(label,.yd-label) { font-size:14px; line-height:1.5; display:flex; flex-direction:column; gap:5px; min-width:0; text-align:left; }
 #tt-workbench > #yd-story-director :is(input,select,textarea) {
     font-family:inherit; font-size:15px; line-height:1.5; padding:8px 10px; width:100%; min-width:0; max-width:100%;
@@ -137,6 +143,7 @@
     #tt-workbench > #yd-story-director button {padding:7px 9px;font-size:13px;}
     #tt-workbench > #yd-story-director .yd-row.yd-wrap {gap:6px;}
     #tt-workbench > #yd-story-director .yd-row.yd-wrap button {flex-grow:1;}
+    #tt-workbench > #yd-story-director .yd-model-grid {grid-template-columns:1fr;}
 }
 @media(max-height:540px) {
     #tt-workbench > #yd-story-director .yd-focus [data-d=focusArc] {display:none;}

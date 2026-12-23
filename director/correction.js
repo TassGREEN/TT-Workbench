@@ -17,13 +17,21 @@ const controls=String.raw`
   <button data-f="check" type="button">只检查</button>
 </div>
 <section class="yd-stack yd-fix-result" data-f="inspection" aria-live="polite" hidden></section>
+<div class="yd-model-card yd-stack" data-f="modelBox" data-tt-sensitive="true" hidden>
+  <div class="yd-row yd-wrap">
+    <strong class="yd-grow">校正模型</strong>
+    <button type="button" data-f="modelSync" hidden>同步</button>
+  </div>
+  <select data-f="model" aria-label="按楼校正模型"></select>
+  <small data-f="modelInfo" role="status"></small>
+</div>
 <div class="yd-fix-modes" data-f="modes" role="group" aria-label="校正类型"></div>
 <small data-f="description"></small>
 <label><span data-f="label">补充要求（可选）</span>
   <textarea data-f="instruction" rows="3" maxlength="500" placeholder="例如：正文包在 story 标签内，对话单独成段。"></textarea>
 </label>
 <div class="yd-row yd-wrap">
-  <small class="yd-grow">校正会直接改所选楼层。简单标签在本机修复，其余最多请求共用模型 1 次。</small>
+  <small class="yd-grow">校正会直接改所选楼层。简单标签在本机修复，其余最多请求所选校正模型 1 次。</small>
   <button class="yd-action" data-f="run" type="button">校正并保存</button>
 </div>
 <section class="yd-stack yd-fix-result" data-f="result" hidden>
@@ -66,6 +74,26 @@ function comparison(id,before,after) {
     return card;
 }
 
+function fillModelSelect(select,view) {
+    const doc=select.ownerDocument;
+    const list=[];
+    const opt=(value,text,disabled=false)=>{
+        const node=doc.createElement('option');
+        node.value=value;node.textContent=text;node.disabled=disabled;
+        return node;
+    };
+    list.push(opt('follow',view.parentLabel));
+    if(view.selected==='') {
+        list.push(opt('',view.modelChanged?'已保存：'+view.ownLabel+'（目标模型已修改）':
+            view.needsResync?'已保存：'+view.ownLabel+'（连接已变更，需同步）':'当前绑定不可用，请重新选择',true));
+    }
+    for(const [i,item] of view.choices.entries()) {
+        list.push(opt(String(i),item.label+(item.disabled?'（请在酒馆核对）':''),item.disabled));
+    }
+    select.replaceChildren(...list);
+    select.value=view.selected;
+}
+
 export function correctionPanel(node,host,isWorking) {
     const service=host.corrections;
     if(!service) {
@@ -75,7 +103,8 @@ export function correctionPanel(node,host,isWorking) {
     node.innerHTML=controls;
     const el=Object.fromEntries(Array.from(node.querySelectorAll('[data-f]'),n=>[n.dataset.f,n]));
     const buttons=new Map();
-    let key,mode='format',version=0;
+    const supportsModel=typeof host.connections?.scopeView==='function';
+    let key,mode='format',version=0,modelSeq=0,modelView=null,savingModel=false;
     function args() {
         const ref=el.reference.value.trim().replace(/^#/,'');
         return {floors:el.floors.value,mode,instruction:el.instruction.value,
@@ -97,6 +126,51 @@ export function correctionPanel(node,host,isWorking) {
         el.inspection.hidden=true;
         el.check.textContent='只检查';
     }
+    function renderModelState() {
+        if(!supportsModel || !modelView) return;
+        const locked=service.busy || isWorking() || savingModel;
+        el.modelBox.hidden=false;
+        fillModelSelect(el.model,modelView);
+        el.model.disabled=locked || !modelView.canApply;
+        el.modelSync.hidden=modelView.resyncIndex<0;
+        el.modelSync.disabled=locked || modelView.resyncIndex<0;
+        el.modelInfo.textContent=modelView.issue?modelView.issue:
+            modelView.modelChanged?'当前仍使用：'+modelView.effectiveLabel+'。目标的模型 ID 已修改，点「同步」即可切换。':
+            modelView.inherited?(modelView.effectiveLabel?'当前跟随助手：'+modelView.effectiveLabel:'尚未配置助手模型'):
+            '当前独立使用：'+modelView.effectiveLabel;
+        el.modelInfo.dataset.warn=String(Boolean(modelView.issue || modelView.modelChanged));
+    }
+    async function refreshModel() {
+        if(!supportsModel) return;
+        const seq=++modelSeq;
+        let view;
+        try {view=await host.connections.scopeView('correction');} catch {return;}
+        if(seq!==modelSeq || !node.isConnected) return;
+        modelView=view;
+        renderModelState();
+    }
+    async function changeModel(selection) {
+        if(!modelView || savingModel || service.busy || isWorking()) {void refreshModel();return;}
+        savingModel=true;
+        renderModelState();
+        try {
+            modelView=await modelView.apply(selection);
+            el.modelInfo.dataset.warn='false';
+        } catch(e) {
+            el.modelInfo.textContent=e?.message||'未能保存校正模型，请刷新核对。';
+            el.modelInfo.dataset.warn='true';
+        } finally {
+            savingModel=false;
+            await refreshModel();
+        }
+    }
+    el.model.onchange=()=>{
+        const next=el.model.value;
+        if(!modelView || next===modelView.selected) return;
+        void changeModel(next==='follow'?'follow':Number(next));
+    };
+    el.modelSync.onclick=()=>{if(modelView && modelView.resyncIndex>=0) void changeModel(modelView.resyncIndex);};
+
     function preview() {
         let ready=false,readable=false;
         try {
@@ -179,6 +253,10 @@ export function correctionPanel(node,host,isWorking) {
         version++;
         el.comparison.open=false;
         el.diff.replaceChildren();
+        if(supportsModel) {
+            if(modelView) renderModelState();
+            void refreshModel();
+        }
     }
     for(const [id,[name,description]] of Object.entries(MODES)) {
         const button=document.createElement('button');
@@ -221,6 +299,9 @@ export function correctionPanel(node,host,isWorking) {
     el.undo.onclick=e=>run(e,true);
     el.stop.onclick=()=>service.stop();
     const unsubscribe=service.subscribe(refresh);
+    const unsubConn=supportsModel?host.connections.subscribe?.(()=>{if(!savingModel) void refreshModel();}):null;
     refresh();
-    return {refresh,dispose(){version++;clearCheck();unsubscribe();}};
+    return {refresh,refreshModel:()=>{if(!savingModel) void refreshModel();},dispose(){
+        version++;modelSeq++;clearCheck();unsubscribe();unsubConn?.();
+    }};
 }

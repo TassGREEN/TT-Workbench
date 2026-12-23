@@ -181,13 +181,13 @@ export function createCorrections({api,context,host,busy,connections,extensions,
             const batch=prepare(chat,opts);
             let raw;
             if(batch.request) {
-                const send=await connections.begin(signal);
+                const send=await connections.begin(signal,'correction');
                 await recheck();
                 check();
                 raw=await interruptible(signal,()=>send({...batch.request,beforeSend:()=>{
                     check();
                     report.requests=1;
-                    report.note='共用模型正在校正 '+labels(opts.ids)+' · 1 次请求';
+                    report.note='校正模型正在校正 '+labels(opts.ids)+' · 1 次请求';
                     update();
                 }}));
                 check();

@@ -204,7 +204,7 @@ export function createSessionMemory({api,connections,environment=()=>'',busy=()=
                 signal.throwIfAborted();
                 return live.byId;
             }
-            const send=await connections.begin(signal);
+            const send=await connections.begin(signal,'memory');
             await validate();
             const answer=await send({messages,tokens:1400,defaults:true,beforeSend:()=>{
                 if(disposed || busy() || savingProfile(api)) stale();

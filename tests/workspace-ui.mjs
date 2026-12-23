@@ -490,3 +490,56 @@ test('记事草稿在切页后恢复，外部修改不被覆盖；桥上报请�
     second.querySelector('button[aria-label="撤销编辑"]').click();
     assert.equal(second.querySelector('textarea').value,'另一份固定笔记');
 });
+
+test('设置页各功能独立模型与共享笔记摘要模型双向同步；未配置助手时独立槽位仍可选',async t=>{
+    fixture(t);
+    const f=withMemory(t);
+    const toasts=[];
+    const ui={currentSession:()=>f.other.session.id,modal:{ask:async()=>true},
+        saved:()=>{},toast:(message,bad)=>toasts.push({message,bad})};
+    const services={api:f.api,tools:f.tools,sessionMemory:f.memory,connections:f.connections};
+    const node=await settingsView(services,ui);
+    document.body.append(node);
+    t.after(()=>node.dispose());
+    node.activate('api');
+    const card=node.querySelector('.connection-panel');
+    const planSelect=card.querySelector('select[data-scope="directorPlan"]');
+    const writeSelect=card.querySelector('select[data-scope="directorWrite"]');
+    const fixSelect=card.querySelector('select[data-scope="correction"]');
+    const memSelect=card.querySelector('select[data-scope="memory"]');
+    assert(planSelect && writeSelect && fixSelect && memSelect);
+
+    // 在设置页单独修改导演编排，不改动原生助手配置
+    planSelect.value='1';
+    planSelect.dispatchEvent(new Event('change'));
+    await new Promise(r=>setImmediate(r));
+    await new Promise(r=>setImmediate(r));
+    assert.equal(f.saves.length,0);
+    assert.match(card.textContent,/已独立 1 项/);
+
+    // 展开共享笔记，在就地「摘要模型」切到目标乙，设置页上方同步更新，整理本会话走 model-B
+    node.activate('memory');
+    const panel=node.querySelector('.memory-panel');
+    await panel.refresh();
+    const localMem=panel.querySelector('select[data-scope="memory"]');
+    assert.equal(localMem.value,'follow');
+    localMem.value='1';
+    localMem.dispatchEvent(new Event('change'));
+    await new Promise(r=>setImmediate(r));
+    await new Promise(r=>setImmediate(r));
+    assert.equal(memSelect.value,'1');
+    f.turn(f.other);
+    await node.querySelector('button[aria-label="整理本会话"]').onclick();
+    assert.equal(f.calls.length,1);
+    assert.equal(f.calls[0].payload.model,'model-B');
+    assert.doesNotMatch(node.innerHTML,/reference-|fixture\.invalid|model-target-/);
+    assert.deepEqual(toasts.filter(x=>x.bad),[]);
+
+    // 首次未配置原生助手时：助手下拉禁用，独立功能槽位仍可配置
+    const f2=connectionFixture();
+    f2.profile=null;
+    const cold=await settingsView({api:f2.api,connections:f2.connections},{toast:()=>{}});
+    t.after(()=>cold.dispose());
+    assert(cold.querySelector('.connection-panel select').disabled);
+    assert.equal(cold.querySelector('select[data-scope="directorPlan"]').disabled,false);
+});

@@ -556,3 +556,36 @@ test('只检查：不请求模型或保存。输入、切聊天、换版本会�
     assert.equal(field('floors').value,'最新');
     assert.equal(saved.length+f.calls.length+page.requests.length,0);
 });
+
+test('按楼校正面板可就地切换独立校正模型：不修改原生助手，静默校正发往指定目标',async t=>{
+    const page=await launch(t),f=memoryFixture(t);
+    const {ctx,shadow}=page;
+    const api=window.__TAURITAVERN__.api;
+    api.agent.sessions=f.sessions;
+    api.llmConnections=f.api.llmConnections;
+    const saved=[];
+    Object.assign(ctx,f.ctx,{
+        chat:[{mes:'<story>参考格式。</story>'},{mes:'玩家',is_user:true},{mes:'他推门而入。'}],
+        saveChat:async()=>saved.push(ctx.chat.map(m=>m.mes)),
+        ChatCompletionService:{async sendRequest(payload,extract,signal) {
+            f.calls.push({payload,extract,signal});
+            return {content:JSON.stringify({replies:[{floor:2,edits:[{before:'他推门而入。',after:'<story>他推门而入。</story>'}]}]})};
+        }},
+    });
+    await shadow.querySelector('.quick[aria-label="按楼校正"]').onclick();
+    const root=document.getElementById('yd-story-director');
+    const field=name=>root.querySelector('[data-f="'+name+'"]');
+    await until(()=>!field('modelBox').hidden && field('model').options.length>=3);
+    assert.equal(field('model').value,'follow');
+    field('model').value='1';
+    field('model').dispatchEvent(new Event('change'));
+    await until(()=>field('modelInfo').textContent.includes('目标乙'));
+    assert.equal(f.profile.model.modelId,'model-A');
+    await field('run').onclick({isTrusted:true});
+    assert.equal(f.calls.length,1);
+    assert.equal(f.calls[0].payload.model,'model-B');
+    assert.equal(f.calls[0].payload.secret_id,'reference-B');
+    assert.equal(saved[0][2],'<story>他推门而入。</story>');
+    assert.equal(f.saves.length,0);
+    assert.doesNotMatch(root.innerHTML,/reference-|fixture\.invalid|model-target-/);
+});

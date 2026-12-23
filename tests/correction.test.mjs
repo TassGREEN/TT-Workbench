@@ -480,3 +480,27 @@ test('按楼排查遇到群聊、生成、非角色楼或已隐藏回复直接�
     await assert.rejects(f.corrections.inspect(9),/超出/);
     assert.equal(f.calls.length+f.saves.length,0);
 });
+
+test('按楼校正可独立配置模型：不改助手配置，等待回复中途切换校正模型则放弃写入',async t=>{
+    const f=fixture(t);
+    await (await f.connections.scopeView('correction')).apply(1);
+    assert.equal(f.profile.model.modelId,'model-A');
+    f.ask('修第4楼的格式');
+    const out=await f.run({floors:4});
+    assert.equal(out.state,'saved');
+    assert.equal(f.calls.length,1);
+    assert.equal(f.calls[0].payload.model,'model-B');
+    assert.equal(f.calls[0].payload.secret_id,'reference-B');
+
+    // 等待校正模型返回期间切换校正模型，不能落盘
+    const f2=fixture(t);
+    await (await f2.connections.scopeView('correction')).apply(1);
+    f2.ask('修第4楼的格式');
+    f2.answer(async()=>{
+        await (await f2.connections.scopeView('correction')).apply('follow');
+        return reply(4,'开了门。','<content>开了门。</content>');
+    });
+    await assert.rejects(f2.run({floors:4}),/连接已变化/);
+    assert.equal(f2.saves.length,0);
+    assert.equal(f2.chat[4].mes,f2.originals[4].mes);
+});

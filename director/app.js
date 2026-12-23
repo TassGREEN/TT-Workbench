@@ -44,20 +44,108 @@ export function boot(host) {
     const command=createController(host);
     const read=createReader(host.context,command);
     const ctx=host.context;
-    let connectionSeq=0;
+    let connectionSeq=0,planModelView=null,writeModelView=null,savingModel=false;
+    function fillModelSelect(select,view) {
+        const doc=select.ownerDocument;
+        const list=[];
+        const opt=(value,text,disabled=false)=>{
+            const node=doc.createElement('option');
+            node.value=value;node.textContent=text;node.disabled=disabled;
+            return node;
+        };
+        list.push(opt('follow',view.parentLabel));
+        if(view.allowAssistant) list.push(opt('assistant','跟随助手'));
+        if(view.selected==='') {
+            list.push(opt('',view.modelChanged?'已保存：'+view.ownLabel+'（目标模型已修改）':
+                view.needsResync?'已保存：'+view.ownLabel+'（连接已变更，需同步）':'当前绑定不可用，请重新选择',true));
+        }
+        for(const [i,item] of view.choices.entries()) {
+            list.push(opt(String(i),item.label+(item.disabled?'（请在酒馆核对）':''),item.disabled));
+        }
+        select.replaceChildren(...list);
+        select.value=view.selected;
+    }
+    function renderScopeSlot(select,syncBtn,infoEl,view) {
+        fillModelSelect(select,view);
+        select.disabled=Boolean(job) || savingModel || !view.canApply;
+        syncBtn.hidden=view.resyncIndex<0;
+        syncBtn.disabled=Boolean(job) || savingModel || view.resyncIndex<0;
+        infoEl.textContent=view.issue?view.issue:
+            view.modelChanged?'当前仍使用：'+view.effectiveLabel+'。目标的模型 ID 已修改，点「同步」即可切换。':
+            view.inherited?(view.effectiveLabel?'生效：'+view.effectiveLabel:'尚未配置所跟随的模型'):
+            '独立使用：'+view.effectiveLabel;
+        infoEl.dataset.warn=String(Boolean(view.issue || view.modelChanged));
+    }
     async function showConnection() {
         const seq=++connectionSeq;
-        let view;
-        try {view=await host.connections.view();} catch { /* host not ready */ }
-        if(seq!==connectionSeq) return;
-        el.modelHint.textContent=view?.ready?view.label:'请检查助手连接';
-        el.connectionInfo.textContent=view?.issue || view?.label || '请在「设置 → API 连接」中检查。';
+        const supportsScopes=typeof host.connections?.scopeView==='function';
+        let planView,writeView,fallbackView;
+        try {
+            if(supportsScopes) [planView,writeView]=await Promise.all([
+                host.connections.scopeView('directorPlan'),
+                host.connections.scopeView('directorWrite'),
+            ]);
+            else fallbackView=await host.connections?.view();
+        } catch { /* host not ready */ }
+        if(seq!==connectionSeq || !root.isConnected) return;
+        if(planView && writeView) {
+            planModelView=planView;
+            writeModelView=writeView;
+            el.modelGrid.hidden=false;
+            renderScopeSlot(el.planModel,el.syncPlanModel,el.planModelInfo,planView);
+            renderScopeSlot(el.writeModel,el.syncWriteModel,el.writeModelInfo,writeView);
+            const split=writeView.mode!=='follow';
+            const custom=!planView.inherited || !writeView.inherited || writeView.mode==='assistant';
+            root.dataset.modelMode=custom?'custom':'follow';
+            const planSummary=planView.issue || planView.effectiveLabel || '请在「设置 → API 连接」中检查。';
+            const writeSummary=writeView.issue || writeView.effectiveLabel || '请在「设置 → API 连接」中检查。';
+            el.connectionInfo.textContent=split?'商量/编排：'+planSummary+' · 代写：'+writeSummary:planSummary;
+            el.modelHint.textContent=planView.ready?planView.effectiveLabel:'请检查导演模型';
+            el.modelHint.title='管理 API 连接 · '+el.connectionInfo.textContent;
+            el.test.textContent=split?'测试编排连接 · 1 次请求':'测试连接 · 1 次请求';
+            el.testWrite.hidden=!split;
+            return;
+        }
+        el.modelGrid.hidden=true;
+        el.testWrite.hidden=true;
+        delete root.dataset.modelMode;
+        el.modelHint.textContent=fallbackView?.ready?fallbackView.label:'请检查助手连接';
+        el.connectionInfo.textContent=fallbackView?.issue || fallbackView?.label || '请在「设置 → API 连接」中检查。';
         el.modelHint.title='管理 API 连接 · '+el.connectionInfo.textContent;
     }
-    async function prepareRequest(current=job) {
+    async function changeDirectorModel(which,selection) {
+        const view=which==='plan'?planModelView:writeModelView;
+        if(!view || job || savingModel) {void showConnection();return;}
+        savingModel=true;
+        el.planModel.disabled=el.writeModel.disabled=true;
+        el.syncPlanModel.disabled=el.syncWriteModel.disabled=true;
+        try {
+            const updated=await view.apply(selection);
+            info('已更新「'+updated.label+'」模型。');
+        } catch(e) {
+            info(e?.message||'未能保存模型设置，请刷新核对。',true);
+        } finally {
+            savingModel=false;
+            await showConnection();
+        }
+    }
+    el.planModel.onchange=()=>{
+        const next=el.planModel.value;
+        if(!planModelView || next===planModelView.selected) return;
+        void changeDirectorModel('plan',next==='follow'?'follow':Number(next));
+    };
+    el.writeModel.onchange=()=>{
+        const next=el.writeModel.value;
+        if(!writeModelView || next===writeModelView.selected) return;
+        void changeDirectorModel('write',next==='follow' || next==='assistant'?next:Number(next));
+    };
+    el.syncPlanModel.onclick=()=>{if(planModelView && planModelView.resyncIndex>=0) void changeDirectorModel('plan',planModelView.resyncIndex);};
+    el.syncWriteModel.onclick=()=>{if(writeModelView && writeModelView.resyncIndex>=0) void changeDirectorModel('write',writeModelView.resyncIndex);};
+    el.refreshModels.onclick=()=>{if(!job) void showConnection();};
+    async function prepareRequest(current=job,scope='directorPlan') {
         if(!host.connections) throw Error('请在「设置 → API 连接」中检查。');
         current.checkConnection=true;
-        current.request=await host.connections.begin(current.aborter.signal);
+        current.request=await host.connections.begin(current.aborter.signal,scope);
     }
     let room='', messages=[], job=null, anchor='', clearUntil=0;
     const corrections=correctionPanel(el.correction,host,()=>Boolean(job));
@@ -543,12 +631,17 @@ export function boot(host) {
         save('generation',generationOptions(),true);
         editor.persist();
         tab('talk');
-        return '导演设置已保存。API 连接跟随砚台助手。';
+        return '导演设置已保存。';
     },{needsChat:false});
-    el.test.onclick=()=>work('正在测试助手连接',async (signal,current)=>{
-        await prepareRequest(current);
+    el.test.onclick=()=>work('正在测试导演连接',async (signal,current)=>{
+        await prepareRequest(current,'directorPlan');
         await current.request({messages:[{role:'user',content:'请只回复 OK。'}],tokens:64,defaults:true});
-        return '共用模型已返回文本，连接正常。';
+        return '导演模型已返回文本，连接正常。';
+    },{needsChat:false});
+    el.testWrite.onclick=()=>work('正在测试代写连接',async (signal,current)=>{
+        await prepareRequest(current,'directorWrite');
+        await current.request({messages:[{role:'user',content:'请只回复 OK。'}],tokens:64,defaults:true});
+        return '临场代写模型已返回文本，连接正常。';
     },{needsChat:false});
 
     function decision(label) {
@@ -705,7 +798,7 @@ export function boot(host) {
             if (extract && !messages.some(m=>m.role==='assistant')) throw Error('请先和导演交流，再提炼大纲。');
             if (!extract && !note) throw Error('先写下想和导演商量的事。');
             const config=generationOptions();
-            await prepareRequest(current);
+            await prepareRequest(current,'directorPlan');
             const state=await read(config.depth);
             signal.throwIfAborted();
             if (state.busy) throw Error('请等当前回复完成再讨论。');
@@ -802,7 +895,7 @@ export function boot(host) {
         const opts={...settings(),rounds:number(el.rounds,1,50,'总轮数')};
         checkDirection(opts);
         const cfg=generationOptions();
-        await prepareRequest();
+        await prepareRequest(job,'directorPlan');
         const before=await read(opts.depth);
         const next=await buildPlan(plan,opts,cfg,before,signal);
         signal.throwIfAborted();
@@ -829,7 +922,7 @@ export function boot(host) {
     }
     el.preview.onclick=()=>work('导演正在代写',async signal=>{
         const opts=runOptions();
-        await prepareRequest();
+        await prepareRequest(job,'directorWrite');
         const draft=await nextLine(player(opts),opts,signal);
         signal.throwIfAborted();
         persist({...snapshot(),draft:draft.text,anchor:draft.anchor});
@@ -846,7 +939,7 @@ export function boot(host) {
             const opts={...base,rounds,draft:el.draft.value,anchor};
             const total=base.plan?base.rounds:rounds;
             current.done=base.offset;
-            if(rounds>1 || !opts.draft.trim()) await prepareRequest(current);
+            if(rounds>1 || !opts.draft.trim()) await prepareRequest(current,'directorWrite');
             remember(true);
             await play(player(opts),opts,signal,({phase,done:relative,line,reply,count})=>{
                 const done=relative+base.offset;
@@ -894,8 +987,11 @@ export function boot(host) {
     }
     if (host.types.GENERATION_STOPPED) host.listen(host.types.GENERATION_STOPPED,()=>{if(job?.running)cancel('收到酒馆停止指令');});
     for(const k of ['MODEL_TARGET_CREATED','MODEL_TARGET_UPDATED','MODEL_TARGET_DELETED']) {
-        if(host.types[k]) host.listen(host.types[k],()=>{if(!root.hidden) void showConnection();});
+        if(host.types[k]) host.listen(host.types[k],()=>{
+            if(!root.hidden) {void showConnection();corrections.refreshModel?.();}
+        });
     }
+    const unsubConnections=host.connections?.subscribe?.(()=>{if(!root.hidden && !job) void showConnection();});
     // Carry forward only non-connection options. Never open the old key vault,
     // fetch its models, or write to the standalone director's connection record.
     const saved=load('generation',{});
@@ -906,5 +1002,6 @@ export function boot(host) {
     roomChanged();
     tab('talk');
     return {root,mini,open,hide:ui.hide,stop:()=>cancel('工作台已关闭'),
-        showCorrection:()=>{tab('fix');corrections.refresh();},dispose:corrections.dispose};
+        showCorrection:()=>{tab('fix');corrections.refresh();},
+        dispose:()=>{connectionSeq++;unsubConnections?.();corrections.dispose();}};
 }

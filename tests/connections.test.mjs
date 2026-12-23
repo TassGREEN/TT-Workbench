@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createConnections} from '../connections.js';
+import {createConnections,MODEL_STORAGE_KEY} from '../connections.js';
 import {connectionRoute,ConnectionError} from '../connection-route.js';
 import {savingProfile,saveTools} from '../profile.js';
 import {createDiagnostics} from '../diagnostics.js';
@@ -266,4 +266,104 @@ test('TT 适配字段白名单：传递原生提示与供应商字段，拒绝�
         {api:'zai',specific:{moonshot_endpoint:'other'}},{url,specific:{messages:[]}}, {url,format:'other'},
         {api:'unknown'},{api:'custom'},{url:'file:///no'},{url:'https://token@invalid/'},
     ]) assert.throws(()=>fields(invalid),ConnectionError);
+});
+
+test('各功能独立模型互不干扰：级联跟随、单独覆盖、零敏感持久化、不触碰助手配置',async()=>{
+    const f=connectionFixture();
+    f.targets.push({id:'third',name:'目标丙',api:'openai',model:'model-C',secretRef:{key:'openai',id:'reference-C'}});
+    const saved=new Map();
+    const storage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,String(v)),removeItem:k=>saved.delete(k)};
+    const connections=createConnections({...f.options,storage});
+    const sig=()=>new AbortController().signal;
+
+    // 默认全部跟随助手（目标甲）
+    const init=await connections.allScopeViews();
+    assert.equal(init.directorPlan.selected,'follow');
+    assert.equal(init.directorWrite.selected,'follow');
+    assert.equal(init.correction.selected,'follow');
+    assert.equal(init.memory.selected,'follow');
+    assert.doesNotMatch(JSON.stringify(init),/reference-|fixture\.invalid|model-target-|system text/);
+
+    // 商量与编排设为目标乙 → 临场代写默认跟随编排自动走目标乙
+    await init.directorPlan.apply(1);
+    assert.equal(f.saves.length,0);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    await (await connections.begin(sig(),'directorWrite'))(request);
+    assert.deepEqual(f.calls.map(c=>c.payload.model),['model-B','model-B']);
+
+    // 临场代写单独改为目标丙；校正改目标乙；摘要保持跟随助手（目标甲）
+    await (await connections.scopeView('directorWrite')).apply(2);
+    await (await connections.scopeView('correction')).apply(1);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    await (await connections.begin(sig(),'directorWrite'))(request);
+    await (await connections.begin(sig(),'correction'))(request);
+    await (await connections.begin(sig(),'memory'))(request);
+    assert.deepEqual(f.calls.slice(2).map(c=>c.payload.model),['model-B','model-C','model-B','model-A']);
+
+    // 临场代写可直接改为跟随助手，不受独立编排影响
+    await (await connections.scopeView('directorWrite')).apply('assistant');
+    await (await connections.begin(sig(),'directorWrite'))(request);
+    assert.equal(f.calls.at(-1).payload.model,'model-A');
+
+    // 本地持久化绝不存放 URL、密钥引用或代理密码
+    const raw=saved.get(MODEL_STORAGE_KEY);
+    assert(raw && !/reference-|fixture\.invalid|password/.test(raw));
+    assert.equal(f.saves.length,0);
+
+    // 全部切回默认跟随后清理存储项
+    for(const id of ['directorPlan','directorWrite','correction'])
+        await (await connections.scopeView(id)).apply('follow');
+    assert.equal(saved.has(MODEL_STORAGE_KEY),false);
+});
+
+test('独立模型防漂移、目标删除/损坏不静默回退、任务中改槽位中止、无助手也可独立工作',async()=>{
+    const f=connectionFixture();
+    const saved=new Map();
+    const storage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,String(v)),removeItem:k=>saved.delete(k)};
+    const connections=createConnections({...f.options,storage});
+    const sig=()=>new AbortController().signal;
+
+    // 即使未配置原生助手，独立指定的模型目标依然可用
+    f.profile=null;
+    await (await connections.scopeView('directorPlan')).apply(0);
+    await (await connections.scopeView('memory')).apply(1);
+    assert.equal((await connections.summary()).directorReady,true);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    await (await connections.begin(sig(),'memory'))(request);
+    assert.deepEqual(f.calls.map(c=>c.payload.model),['model-A','model-B']);
+    await assert.rejects(connections.begin(sig(),'correction'),/原生助手/);
+
+    // 目标仅改模型 ID：不暗换已保存 modelId，提供 resyncIndex
+    f.targets[0].model='model-A-v2';
+    const drifted=await connections.scopeView('directorPlan');
+    assert.equal(drifted.modelChanged,true);
+    assert.equal(drifted.ready,true);
+    assert.equal(drifted.resyncIndex,0);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    assert.equal(f.calls.at(-1).payload.model,'model-A');
+    await drifted.apply(drifted.resyncIndex);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    assert.equal(f.calls.at(-1).payload.model,'model-A-v2');
+
+    // 目标地址/密钥变更：拦截发送，点同步后恢复
+    f.targets[0].url='https://changed-endpoint.invalid/v1';
+    const broken=await connections.scopeView('directorPlan');
+    assert.equal(broken.ready,false);
+    assert.equal(broken.needsResync,true);
+    await assert.rejects(connections.begin(sig(),'directorPlan'),/变化/);
+    await broken.apply(broken.resyncIndex);
+    await (await connections.begin(sig(),'directorPlan'))(request);
+    assert.equal(f.calls.at(-1).payload.custom_url,'https://changed-endpoint.invalid/v1');
+
+    // 任务执行期间中途切换该槽位模型：安全停下
+    const send=await connections.begin(sig(),'directorPlan');
+    await (await connections.scopeView('directorPlan')).apply(1);
+    await assert.rejects(send(request),/连接已变化/);
+
+    // 目标被删除或存储损坏：绝不静默回退到助手模型
+    f.targets.pop();
+    await assert.rejects(connections.begin(sig(),'directorPlan'),/已不存在/);
+    saved.set(MODEL_STORAGE_KEY,'{broken-json');
+    await assert.rejects(connections.begin(sig(),'directorPlan'),/无法读取/);
+    assert.equal((await connections.summary()).directorReady,false);
 });
